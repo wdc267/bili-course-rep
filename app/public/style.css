@@ -376,3 +376,12 @@ body.compact .brand-text p { display: none; }
 body.compact .layout { grid-template-columns: 1fr; max-width: none; padding: 10px; gap: 10px; }
 body.compact .poll-card { display: none; }
 body.compact .summary-body { min-height: 0; }
+
+/* B站扫码登录 */
+.overlay.center { justify-content: center; align-items: center; }
+.qr-card { width: min(360px, 92vw); background: #fff; border-radius: 18px; padding: 22px 24px 20px; text-align: center; box-shadow: 0 20px 60px rgba(20,30,50,.22); }
+.qr-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.qr-head h3 { margin: 0; font-size: 16px; }
+.qr-img { width: 220px; height: 220px; display: block; margin: 8px auto 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+.qr-card a { color: var(--accent-dark); display: inline-block; margin: 4px 0 10px; }
+.qr-card p { margin: 6px 0; }

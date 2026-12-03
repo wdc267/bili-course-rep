@@ -9,7 +9,7 @@
  *  - 标题已处理过 → 静默；
  *  - 新标题（连续 stablePolls 次稳定）→ LLM 判定是否课程 + 学科分类；
  *  - 旧学科 → 追加到已有「学习手册.md」；新学科 → 新建学习手册；
- *  - 按标题反查 B 站视频，抓取简介/字幕/弹幕/评论，用于知识总结（失败静默降级）；
+ *  - 按标题反查 B 站视频，抓取标题/简介/字幕，用于知识总结（不读取弹幕/评论；失败静默降级）；
  *  - 非课程 → 静默忽略（记录到 seen，不再重复询问）。
  *
  * 纯插件、零运行时依赖、零 DSH 核心修改。
@@ -37,7 +37,7 @@ export const DEFAULTS = {
   model: null,
   maxTokens: 4096,
   titleMinLen: 4,
-  fetchContent: true,    // 抓取 B 站简介/字幕/弹幕/评论用于总结（失败自动降级）
+  fetchContent: true,    // 抓取 B 站标题/简介/字幕用于总结（不读取弹幕/评论；失败自动降级）
   onlyBilibili: true,    // 只处理 B 站视频（浏览器/客户端）
   deliverSession: true,  // 生成后自动新建 DSH 会话投递
   sessionCwd: null,      // 新会话工作目录；null → outputDir
@@ -47,7 +47,7 @@ export const DEFAULTS = {
   generatorLabel: 'DSH', // 写入 lastDelivery，UI 显示来源
   requireBilibiliMatch: true, // 只保存能匹配到 B 站视频的笔记（true=严格 B 站）
   skipInsufficientMaterial: true, // B 站可获取素材太少时不生成空泛笔记
-  minMaterialScore: 120, // 简介/字幕字数 + 弹幕*10 + 评论*15
+  minMaterialScore: 120, // 简介字数 + 字幕字数（弹幕/评论不参与）
   confirmBeforeGenerate: true, // 检测到 B 站视频后先进入待确认队列，用户确认后再生成
   biliCookie: '', // B站登录 Cookie（SESSDATA）；留空则读 <outputDir>/.state/bili-auth.json
 }
@@ -203,7 +203,7 @@ function cleanTitle(raw) {
 }
 
 // 本应用页面 / 悬浮窗的窗口标题：轮询时应跳过，且不打断稳定性计数
-const APP_TITLE_RE = /^\s*(?:\(\d+\)\s*)?(?:课程笔记|B站课代表|课代表)\s*[·\-]/
+const APP_TITLE_RE = /^\s*(?:\(\d+\)\s*)?课程笔记\s*[·\-]/
 function isAppTitle(raw) {
   return APP_TITLE_RE.test(String(raw || '').replace(/[\u200b-\u200f\u2060\ufeff]/g, ''))
 }
@@ -310,7 +310,7 @@ async function callLlm(ctx, config, { system, messages, maxTokens, phase }) {
 
 const userMsg = (text) => ({ role: 'user', id: randomUUID(), content: [{ type: 'text', text }] })
 
-// ---- B 站内容抓取（标题 → 搜索反查 → 视频信息/弹幕/评论） ----
+// ---- B 站内容抓取（标题 → 搜索反查 → 视频信息/字幕；不读取弹幕/评论） ----
 const BILI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -663,8 +663,7 @@ function stripHtml(s) { return String(s || '').replace(/<[^>]+>/g, '').trim() }
 
 function materialScore(content) {
   if (!content) return 0
-  return (content.desc?.length || 0) + (content.transcript?.length || 0) + (content.aiSummary?.length || 0) + (content.outline?.length || 0) +
-    (content.danmaku?.length || 0) * 10 + (content.comments?.length || 0) * 15
+  return (content.desc?.length || 0) + (content.transcript?.length || 0)
 }
 
 function decodeXml(s) {
@@ -778,10 +777,6 @@ async function fetchBiliContent(title) {
   const nav = await getBiliNav()
   const auth = getBiliCookie()
   const loginState = !auth.cookie ? 'none' : (nav ? (nav.isLogin ? 'ok' : 'invalid') : 'unknown')
-  const [danmaku, comments] = await Promise.allSettled([
-    cid ? fetchDanmaku(cid) : Promise.resolve([]),
-    aid ? fetchComments(aid) : Promise.resolve([]),
-  ])
   let player = { text: '', track: null, ai: false, tracks: 0, coverage: 0 }
   try { player = await fetchPlayerSubtitle(aid, cid, nav, view?.duration || 0) } catch { /* 忽略 */ }
   let ai = null
@@ -813,7 +808,7 @@ async function fetchBiliContent(title) {
     title: s.title,
     duration,
     desc: String(view?.desc || s.desc || '').trim(),
-    tags: s.tags || [],
+    tags: [],
     owner: view?.owner || '',
     ownerMid: view?.ownerMid || 0,
     stat: view?.stat || {},
@@ -828,10 +823,10 @@ async function fetchBiliContent(title) {
     aiQueued: Boolean(ai?.queued || ai?.reason === 'queued'),
     subtitleNote,
     cues: (player.text ? player.cues : ai?.cues) || [],
-    aiSummary: String(ai?.summary || '').trim(),
-    outline: String(ai?.outline || '').trim(),
-    danmaku: danmaku.status === 'fulfilled' ? danmaku.value : [],
-    comments: comments.status === 'fulfilled' ? comments.value : [],
+    aiSummary: '',
+    outline: '',
+    danmaku: [],
+    comments: [],
   }
 }
 
@@ -862,7 +857,7 @@ async function classify(ctx, config, title, existingSubjects) {
 
 // 独立应用在「模型返回空内容」时会注入离线抽取的兜底文本，不能当成模型输出使用
 function isOfflineFallbackText(s) {
-  return /离线抽取模式|仅基于简介\/标签\/弹幕\/评论做结构化整理/.test(String(s || ''))
+  return /离线抽取模式|仅基于标题\/简介\/字幕做结构化整理/.test(String(s || ''))
 }
 
 // 笔记标题：取模型输出的第一行标题（根据内容概括、约 20 字），去掉正文里的重复标题；
@@ -910,9 +905,7 @@ async function generate(ctx, config, { title, subject, keywords, content }) {
   if (content) {
     const parts = []
     const transcript = String(content.transcript || '')
-    if (content.duration) parts.push('【视频信息】时长约 ' + Math.max(1, Math.round(content.duration / 60)) + ' 分钟' + (content.duration >= 60 ? '（' + Math.round(content.duration) + ' 秒）' : ''))
     if (content.desc) parts.push('【视频简介】\n' + content.desc.slice(0, 1800))
-    if (content.tags?.length) parts.push('【视频标签】\n' + content.tags.join('、'))
     if (transcript.length && transcript.length <= 7000) {
       parts.push('【字幕/讲解文本（' + (content.subtitleSource || '字幕') + '，全文 ' + transcript.length + ' 字）】\n' + transcript)
     } else if (transcript.length) {
@@ -957,11 +950,7 @@ ${chunks[i]}`
     if (content.subtitleNote && /只覆盖|不完整/.test(content.subtitleNote)) {
       coverageHint += (coverageHint ? ' ' : '') + '字幕本身不完整（' + content.subtitleNote + '），缺失部分不要编造，可标注“（字幕未覆盖）”。'
     }
-    if (content.aiSummary) parts.push('【B站AI视频摘要】\n' + content.aiSummary.slice(0, 1600))
-    if (content.outline) parts.push('【B站AI分段提纲】\n' + content.outline.slice(0, 1600))
-    if (content.danmaku?.length) parts.push('【弹幕（节选 ' + content.danmaku.length + ' 条）】\n' + content.danmaku.slice(0, 150).join('\n'))
-    if (content.comments?.length) parts.push('【评论区热评（节选 ' + content.comments.length + ' 条）】\n' + content.comments.slice(0, 20).join('\n'))
-    if (parts.length) srcBlock = '\n\n已抓取到以下视频真实内容/弹幕/评论，请基于它们总结（不要凭空编造）：\n\n' + parts.join('\n\n')
+    if (parts.length) srcBlock = '\n\n已抓取到以下视频标题/简介/字幕，请只基于这些素材总结（不要凭空编造）：\n\n' + parts.join('\n\n')
   }
   const user = `视频标题：${title}
 学科：${subject}
@@ -1012,9 +1001,6 @@ ${chunks[i]}`
   if (content && coreThin(md)) {
     const extra = []
     if (content.desc) extra.push('**视频简介**：' + content.desc.slice(0, 800))
-    const details = (content.danmaku || []).filter((x) => /\d|命令|io|页|表|索引|步骤|配置|安装|使用|根|叶/i.test(String(x))).slice(0, 12)
-    if (details.length) extra.push('**弹幕/评论中的具体信息**\n- ' + details.join('\n- '))
-    if (content.comments?.length) extra.push('**热评**\n- ' + content.comments.slice(0, 5).join('\n- '))
     if (extra.length) md = String(md || '').trim() + '\n\n### 补充细节\n\n' + extra.join('\n\n')
   }
   // 规范化 qwen 常见的缩进错误：要点统一缩进一级
@@ -1236,7 +1222,7 @@ export function apply(ctx, rawConfig = {}) {
   const videoMdPath = (title) => join(videosDir, safeFile(title) + '.md')
   const videoDocxPath = (subject, title) => join(subjectDir(subject), safeFile(title) + '.docx')
   const videoExportMdPath = (subject, title) => join(subjectDir(subject), safeFile(title) + '.md')
-  // 笔记元数据（学科/BV/字数/弹幕数…）：不写进笔记正文，单独存一份，供去重、删除和页面展示
+  // 笔记元数据（学科/BV/简介字数/字幕字数…）：不写进笔记正文，单独存一份，供去重、删除和页面展示
   const notesMetaDir = join(stateDir, 'notes')
   ensureDir(notesMetaDir)
   const noteMetaPath = (title) => join(notesMetaDir, safeFile(title) + '.json')
@@ -1342,7 +1328,7 @@ export function apply(ctx, rawConfig = {}) {
       '请依次完成：',
       '1）用 read 读取 ' + info.mdPath + '；',
       '2）用 memory 一次调用写两条记忆：target=project（学科、视频、文档绝对路径、3 个核心知识点）与 target=daily（本视频学习进展 1 行）；',
-      '3）在对话里用 5~8 句中文总结核心知识点，以及弹幕/评论里观众关注的重点，并说明文档保存位置；',
+      '3）在对话里用 5~8 句中文总结核心知识点，并说明文档保存位置；',
       '4）用 present 把 ' + (info.docxPath || info.mdPath) + ' 附到对话，description 写「' + info.subject + ' · ' + info.title + '」。',
       '',
       '不要重新抓取、不要重新生成文档；present 失败就把文档绝对路径告诉用户。',
@@ -1588,9 +1574,9 @@ export function apply(ctx, rawConfig = {}) {
       type: 'content',
       title: content?.title || fallbackTitle,
       bvid: content?.bvid ?? '',
-      danmaku: content?.danmaku?.length ?? 0,
-      comments: content?.comments?.length ?? 0,
-      tags: content?.tags?.length ?? 0,
+      danmaku: 0,
+      comments: 0,
+      tags: 0,
       transcript: content?.transcript?.length ?? 0,
       subtitleSource: content?.subtitleSource || '无字幕',
       subtitleCoverage: content?.subtitleCoverage || 0,
@@ -1627,9 +1613,8 @@ export function apply(ctx, rawConfig = {}) {
       try {
         content = await fetchBiliContent(title)
         if (content?.tags?.length) {
-          for (const t of content.tags) if (t && !keywords.includes(t) && keywords.length < 10) keywords.push(t)
         }
-        logLine('bili content title=' + JSON.stringify(title) + ' bvid=' + (content?.bvid ?? 'none') + ' danmaku=' + (content?.danmaku?.length ?? 0) + ' comments=' + (content?.comments?.length ?? 0) + ' transcript=' + (content?.transcript?.length || 0) + ' source=' + (content?.subtitleSource || '') + ' login=' + (content?.loginState || ''))
+        logLine('bili content title=' + JSON.stringify(title) + ' bvid=' + (content?.bvid ?? 'none') + ' desc=' + (content?.desc?.length || 0) + ' transcript=' + (content?.transcript?.length || 0) + ' source=' + (content?.subtitleSource || '') + ' login=' + (content?.loginState || ''))
         if (!silent) emitContent(content, title)
       } catch (e) {
         logLine('bili fetch error title=' + JSON.stringify(title) + ' msg=' + (e?.message ?? e))
@@ -1670,7 +1655,7 @@ export function apply(ctx, rawConfig = {}) {
       saveStateNow()
       emit({ type: 'skip', title: clean, reason: 'insufficient-content', score: prep.score })
       logLine('skip insufficient-content title=' + JSON.stringify(clean) + ' score=' + prep.score)
-      return { ok: false, isCourse: false, title, message: 'B 站可获取素材不足（简介/字幕/弹幕/评论），已跳过：' + clean }
+      return { ok: false, isCourse: false, title, message: 'B 站可获取素材不足（简介/字幕），已跳过：' + clean }
     }
     if (!force && !ignoreForce && content?.bvid && isIgnoredBvid(content.bvid)) {
       markSeen(title, content.bvid, clean)
@@ -1720,9 +1705,9 @@ export function apply(ctx, rawConfig = {}) {
       bvid: content?.bvid || '',
       duration: content?.duration || 0,
       descChars: content?.desc?.length || 0,
-      danmaku: content?.danmaku?.length || 0,
-      comments: content?.comments?.length || 0,
-      tags: content?.tags?.length || 0,
+      danmaku: 0,
+      comments: 0,
+      tags: 0,
       transcript: content?.transcript?.length || 0,
       subtitleSource: subtitleLabel,
       subtitleCoverage: content?.subtitleCoverage || 0,
@@ -1752,9 +1737,9 @@ export function apply(ctx, rawConfig = {}) {
       docxPath: docxOk ? docxPath : null,
       docxOk,
       bvid: content?.bvid ?? null,
-      danmaku: content?.danmaku?.length ?? 0,
-      comments: content?.comments?.length ?? 0,
-      tags: content?.tags?.length ?? 0,
+      danmaku: 0,
+      comments: 0,
+      tags: 0,
       transcript: content?.transcript?.length ?? 0,
       subtitleSource: subtitleLabel,
       subtitleCoverage: content?.subtitleCoverage ?? 0,
@@ -1772,9 +1757,9 @@ export function apply(ctx, rawConfig = {}) {
       subject,
       keywords,
       bvid: info.bvid,
-      danmaku: info.danmaku,
-      comments: info.comments,
-      tags: info.tags,
+      danmaku: 0,
+      comments: 0,
+      tags: 0,
       transcript: info.transcript,
       subtitleSource: info.subtitleSource,
       subtitleCoverage: info.subtitleCoverage,
@@ -1831,9 +1816,9 @@ export function apply(ctx, rawConfig = {}) {
       duration: content?.duration || 0,
       needLogin: Boolean(content?.needLogin),
       aiQueued: Boolean(content?.aiQueued),
-      danmaku: content?.danmaku?.length || 0,
-      comments: content?.comments?.length || 0,
-      tags: content?.tags?.length || 0,
+      danmaku: 0,
+      comments: 0,
+      tags: 0,
       score,
       insufficient: Boolean(config.skipInsufficientMaterial && score < config.minMaterialScore),
       at: Date.now(),
@@ -1969,7 +1954,7 @@ export function apply(ctx, rawConfig = {}) {
   }
   function deleteNote({ title, subject, mode = 'archive' } = {}) {
     if (running) return { ok: false, message: '正在生成笔记，请稍后再删除' }
-    if (otherWatcherActive()) return { ok: false, message: '另一个宿主正在监视，请在 B站课代表 应用里删除' }
+    if (otherWatcherActive()) return { ok: false, message: '另一个宿主正在监视，请在课程笔记应用里删除' }
     syncFromDisk()
     const found = findNoteEntry(title, subject)
     if (!found) return { ok: false, message: '没有找到这条笔记：' + (title || '') }
@@ -2059,7 +2044,7 @@ export function apply(ctx, rawConfig = {}) {
       '登录态：' + (content.loginState === 'ok' ? '已登录' : (content.loginState === 'invalid' ? 'Cookie 失效' : (content.loginState === 'unknown' ? '无法验证' : '未配置 Cookie'))),
       content.aiQueued ? 'B站 AI 字幕/摘要：已加入生成队列，稍后再点“重新检测”' : '',
       content.subtitleNote && content.transcript ? '提示：' + content.subtitleNote : '',
-      '弹幕 ' + content.danmaku.length + ' 条 · 评论 ' + content.comments.length + ' 条 · 简介 ' + content.desc.length + ' 字',
+      '简介 ' + content.desc.length + ' 字' + (content.transcript ? ' · 字幕 ' + content.transcript.length + ' 字' : ' · 无字幕'),
     ].filter(Boolean).join('\n')
     return {
       ok: true,
@@ -2073,8 +2058,8 @@ export function apply(ctx, rawConfig = {}) {
       loginState: content.loginState,
       aiQueued: Boolean(content.aiQueued),
       subtitleNote: content.subtitleNote || '',
-      danmaku: content.danmaku.length,
-      comments: content.comments.length,
+      danmaku: 0,
+      comments: 0,
       descChars: content.desc.length,
       message,
     }
@@ -2316,7 +2301,8 @@ export function apply(ctx, rawConfig = {}) {
       let waited = 0
       while (running && waited < 90000) { await sleep(1000); waited += 1000 }
       if (running) return { ok: false, message: '已有处理任务在进行中，请稍后再试' }
-      const result = await processTitle(title, { skipConfirm: true })
+      // 用户主动点「立即提取」= 明确要生成；素材分低也强制生成（否则会被素材门槛静默跳过）
+      const result = await processTitle(title, { skipConfirm: true, force: true })
       return {
         ok: result.ok,
         message: (result.message || '') + (fallbackNote && result.ok ? '\n' + fallbackNote : ''),
@@ -2460,7 +2446,7 @@ export function apply(ctx, rawConfig = {}) {
       render: (_a, v) => [{ type: 'text', text: v.message ?? '' }],
     },
     async execute(args) {
-      if (otherWatcherActive()) return { ok: false, message: 'B站课代表应用正在监视，请在应用页面的“待确认的视频”里操作。' }
+      if (otherWatcherActive()) return { ok: false, message: '课程笔记应用正在监视，请在应用页面的“待确认的视频”里操作。' }
       if (!['generate', 'skip', 'ignore', 'refresh'].includes(args?.decision)) return { ok: false, message: 'decision 必须是 generate/skip/ignore/refresh' }
       const key = String(args?.id || args?.title || '').trim()
       if (!key) return { ok: false, message: '请提供待确认条目的 id 或标题' }

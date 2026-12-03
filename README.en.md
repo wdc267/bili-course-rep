@@ -4,7 +4,7 @@
 
 > **Your class rep for Bilibili courses — watch, and the notes write themselves.**
 
-Watching a course on Bilibili? This app detects the video from your foreground window, files it by subject, pulls the description / danmaku / comments / **AI subtitles**, and turns them into a **structured knowledge note** (chapters → topics → bullet points). Export to Word or Markdown; the web UI also shows a **subtitle timeline** — click a timestamp to jump back to that moment on Bilibili.
+Watching a course on Bilibili? This app detects the video from your foreground window, files it by subject, pulls the title / description / **AI subtitles**, and turns them into a **structured knowledge note** (chapters → topics → bullet points). Export to Word or Markdown; the web UI also shows a **subtitle timeline** — click a timestamp to jump back to that moment on Bilibili.
 
 > A local, single-user app: it only listens on `127.0.0.1` and needs no cloud service. The model can be DeepSeek (or any OpenAI-compatible API), a local Ollama model, or no model at all (extractive fallback).
 
@@ -15,7 +15,8 @@ Watching a course on Bilibili? This app detects the video from your foreground w
 ## Features
 
 - **Auto-detection**: polls the Windows foreground window title; a video is accepted after N consecutive stable polls. Background tabs, VMs and remote desktops are not seen.
-- **Material fetching**: Bilibili description, tags, danmaku (up to 150), top comments, and manual / AI subtitles (login required).
+- **Material fetching**: Bilibili title, description, and manual / AI subtitles. **Danmaku, comments and tags are never read.**
+- **Material gate**: description + subtitle length must clear a threshold; manual **立即提取** can force generation.
 - **Subtitle completeness**: coverage is checked against the video duration (last cue time ÷ duration) and re-fetched when partial; long transcripts are summarised in chunks so the note covers the whole video.
 - **Note format**: one concise title (~20 CJK characters) plus multi-level chapters / topics / bullets. No metadata, no danmaku, no raw transcript, no mind map.
 - **Subtitle timeline**: logical segments (~3–4 minutes each) with start time, a short title and the original subtitle text; clicking the time opens Bilibili at that second.
@@ -30,8 +31,8 @@ Watching a course on Bilibili? This app detects the video from your foreground w
 | Dependency | Notes |
 | --- | --- |
 | Windows 10 / 11 | Foreground-window polling uses PowerShell; shortcuts use `wscript`. macOS / Linux are not supported |
-| Node.js ≥ 18 | Node 18 is enough for the app; the test scripts use recursive directory reads, so 20+ is recommended |
-| Python 3 | Only for Markdown → Word; install `python-docx` to get `.docx` output |
+| Node.js ≥ 20 | The app and QR login rely on newer fetch/headers APIs; the test scripts also need 20+ |
+| Python 3 | `python-docx` for Word output; `qrcode` + Pillow for QR login |
 | A model (optional) | DeepSeek API key, or local Ollama; without either the app falls back to offline extraction |
 
 ```bash
@@ -51,25 +52,29 @@ pip install -r requirements.txt
 
 ### Bilibili login (required for AI subtitles)
 
-1. Log in to Bilibili in a browser → `F12` → Application → Cookies → `https://www.bilibili.com`;
-2. Copy the `SESSDATA` value;
-3. Paste it into **Settings → B站 字幕** and click **测试字幕**; it should report "已登录".
+**Recommended: QR login (scan once, renew automatically)**
 
-The cookie is stored only in `课程知识地图\.state\bili-auth.json` on your machine and can be cleared from Settings. It is never written into notes.
+1. Open **Settings → B站 字幕 → 扫码登录**;
+2. Scan the QR code with the Bilibili mobile app and confirm;
+3. The app stores the full cookie + `refresh_token` and checks/renews it at startup and every 6 hours via Bilibili's official refresh flow. Use **立即续期** to force a check.
+
+Fallback: log in to Bilibili in a browser → `F12` → Application → Cookies → `https://www.bilibili.com`, copy `SESSDATA`, paste it into Settings and click **测试字幕**.
+
+The cookie and `refresh_token` are stored only in `课程知识地图\.state\bili-auth.json` on your machine and can be cleared from Settings. They are never written into notes. If Bilibili revokes the refresh token (logout / password change / risk control), scan again.
 
 ### Model configuration
 
 - `auto` (default): use DeepSeek when an API key exists, otherwise Ollama; otherwise offline extraction;
 - `deepseek`: Base URL (default `https://api.deepseek.com/v1`), model name (e.g. `deepseek-chat`) and API key;
 - `ollama`: local `http://127.0.0.1:11434/v1` (pre-pull a model, e.g. `ollama pull qwen2.5:3b`);
-- `extractive`: no model at all — a structured summary from description / tags / danmaku / comments.
+- `extractive`: no model at all — a structured summary from title / description / subtitles.
 
 The key can also be supplied via the `DEEPSEEK_API_KEY` environment variable (a key saved in Settings takes precedence).
 
 ## Usage
 
 1. Play a Bilibili course in another window and keep it in the foreground;
-2. When detected, the video enters the **pending** list with its BV id, subtitle length/source, and danmaku/comment counts;
+2. When detected, the video enters the **pending** list with its BV id, subtitle length/source, and description length;
 3. Click **生成笔记**, or use **立即提取** in the top bar (when the foreground is not Bilibili, it falls back to the video detected within the last 45 minutes);
 4. When generation finishes:
    - read the note on the right; the **subtitle timeline** below helps you locate content;
@@ -91,7 +96,7 @@ The key can also be supplied via the `DEEPSEEK_API_KEY` environment variable (a 
     ├── state.json               # subjects, dedup keys, pending, ignore list
     ├── bili-auth.json           # Bilibili cookie (local only)
     ├── videos\<video>.md        # per-video Markdown source
-    ├── notes\<video>.json       # per-video metadata (BV, lengths...), not in the note
+    ├── notes\<video>.json       # per-video metadata (BV, description/subtitle lengths...), not in the note
     ├── timelines\<video>.json   # subtitle timeline, web UI only
     ├── manuals\<subject>.md
     └── poll.log                 # polling / classification / fetch log
@@ -103,14 +108,14 @@ A note contains only its title and knowledge points; metadata and timelines live
 
 - The server binds to `127.0.0.1` only;
 - Requests go only to Bilibili and the model endpoint you configure — nothing else;
-- The Bilibili cookie is stored locally in `.state/bili-auth.json`; the API key is stored in **plain text** in `app/config.json`;
+- The Bilibili cookie and `refresh_token` are stored locally in `.state/bili-auth.json`; the API key is stored in **plain text** in `app/config.json`;
 - `app/config.json`, `课程知识地图/` and `app/logs/` are listed in `.gitignore` — **never commit them**;
 - Deleted notes are moved to `_archive/deleted` and can be restored from the filesystem.
 
 ## Known limitations
 
 - **Windows only**: foreground-window polling and shortcut creation rely on Windows components;
-- The Bilibili subtitle/comment endpoints are **unofficial** and require a login; they may break, rate-limit, or trigger risk control. Use responsibly, for personal study, and respect Bilibili's terms;
+- The Bilibili subtitle endpoints are **unofficial** and require a login; they may break, rate-limit, or trigger risk control. Use responsibly, for personal study, and respect Bilibili's terms;
 - Long videos (>30 min) take 1–2 minutes and consume model tokens;
 - Without `python-docx` only Markdown is produced;
 - Only the **foreground** window is read; background tabs, VMs and remote desktops are invisible.

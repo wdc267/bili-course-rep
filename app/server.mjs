@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// B站课代表（bili-course-rep）独立应用：本地 HTTP + SSE 宿主，复用 dsh-video-coursemap 引擎。
+// 课程笔记独立应用：本地 HTTP + SSE 宿主，复用 dsh-video-coursemap 引擎。
 // 不依赖 DeepSeek Harness；Node 24 + Python(python-docx) 即可运行。
 import http from 'node:http'
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -18,7 +18,7 @@ const LOG_PATH = join(LOG_DIR, 'app.log')
 const PID_PATH = join(APP_DIR, 'server.pid')
 const ICON_PATH = join(APP_DIR, 'icon.ico')
 const OLLAMA_BASE = 'http://127.0.0.1:11434'
-const STARTUP_LNK = join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'B站课代表.lnk')
+const STARTUP_LNK = join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', '课程知识笔记.lnk')
 const APP_VERSION = '1.3.0'
 
 const DEFAULT_CONFIG = {
@@ -148,32 +148,213 @@ function ensureDirs() {
 // B站登录态：与 DSH 插件共享 .state/bili-auth.json；只在本机保存，不通过接口回显
 function biliAuthPath() { return join(paths().stateDir, 'bili-auth.json') }
 function normalizeBiliCookie(raw) {
-  let s = String(raw || '').replace(/[\r\n]+/g, ' ').trim()
-  s = s.replace(/^cookie\s*:\s*/i, '').trim()
-  if (!s) return ''
-  if (!s.includes('=')) s = 'SESSDATA=' + s
-  return s.slice(0, 4096)
+  let v = String(raw || '').replace(/[\r\n]+/g, ' ').trim()
+  v = v.replace(/^cookie\s*:\s*/i, '').trim()
+  if (!v) return ''
+  if (!v.includes('=')) v = 'SESSDATA=' + v
+  return v.slice(0, 4096)
 }
-function readBiliCookie() {
+function readBiliAuth() {
   const env = process.env.BILI_SESSDATA || process.env.BILIBILI_SESSDATA || ''
-  if (env) return { cookie: normalizeBiliCookie(env), source: 'env' }
+  if (env) return { cookie: normalizeBiliCookie(env), source: 'env', refreshToken: '' }
   try {
     const j = JSON.parse(readFileSync(biliAuthPath(), 'utf8'))
-    if (j && j.cookie) return { cookie: normalizeBiliCookie(j.cookie), source: 'file' }
+    if (j && j.cookie) return { cookie: normalizeBiliCookie(j.cookie), source: 'file', refreshToken: String(j.refreshToken || '') }
   } catch { /* 忽略 */ }
-  return { cookie: '', source: '' }
+  return { cookie: '', source: '', refreshToken: '' }
 }
-function writeBiliCookie(raw) {
-  const cookie = normalizeBiliCookie(raw)
-  if (!cookie) return false
+function readBiliCookie() { return readBiliAuth() }
+function writeBiliAuth(cookie, refreshToken) {
+  const c = normalizeBiliCookie(cookie)
+  if (!c) return false
   const file = biliAuthPath()
   const tmp = file + '.tmp.' + process.pid
-  writeFileSync(tmp, JSON.stringify({ cookie, updatedAt: Date.now() }, null, 2) + '\n', 'utf8')
+  writeFileSync(tmp, JSON.stringify({ cookie: c, refreshToken: String(refreshToken || ''), updatedAt: Date.now() }, null, 2) + '\n', 'utf8')
   renameSync(tmp, file)
   return true
 }
+function writeBiliCookie(raw) {
+  const prev = readBiliAuth()
+  return writeBiliAuth(raw, prev.source === 'file' ? prev.refreshToken : '')
+}
 function clearBiliCookie() {
   try { if (existsSync(biliAuthPath())) unlinkSync(biliAuthPath()) } catch { /* 忽略 */ }
+}
+
+const BILI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+const BILI_REFRESH_JWK = {
+  kty: 'RSA',
+  n: 'y4HdjgJHBlbaBN04VERG4qNBIFHP6a3GozCl75AihQloSWCXC5HDNgyinEnhaQ_4-gaMud_GF50elYXLlCToR9se9Z8z433U3KjM-3Yx7ptKkmQNAMggQwAVKgq3zYAoidNEWuxpkY_mAitTSRLnsJW-NCTa0bqBFF6Wm1MxgfE',
+  e: 'AQAB',
+}
+function cookieMapOf(cookie) {
+  const m = new Map()
+  for (const part of String(cookie || '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) m.set(part.slice(0, i).trim(), part.slice(i + 1).trim())
+  }
+  return m
+}
+function cookieStringOf(m) {
+  return Array.from(m.entries()).map(([k, v]) => k + '=' + v).join('; ')
+}
+function mergeSetCookie(cookie, setCookies) {
+  const m = cookieMapOf(cookie)
+  for (const sc of setCookies || []) {
+    const first = String(sc).split(';')[0]
+    const i = first.indexOf('=')
+    if (i > 0) {
+      const k = first.slice(0, i).trim()
+      const v = first.slice(i + 1).trim()
+      if (k) m.set(k, v)
+    }
+  }
+  return cookieStringOf(m)
+}
+async function biliFetchJson(target, opts = {}) {
+  const headers = {
+    'User-Agent': BILI_UA,
+    Referer: 'https://www.bilibili.com/',
+    ...(opts.cookie ? { Cookie: opts.cookie } : {}),
+    ...(opts.headers || {}),
+  }
+  const res = await fetch(target, {
+    method: opts.method || 'GET',
+    headers,
+    body: opts.body,
+    signal: AbortSignal.timeout(opts.timeoutMs || 15000),
+  })
+  const text = await res.text()
+  let json = null
+  try { json = JSON.parse(text) } catch { /* 忽略 */ }
+  return { res, json, text }
+}
+function setCookiesOf(res) {
+  try { if (typeof res.headers.getSetCookie === 'function') return res.headers.getSetCookie() } catch { /* 忽略 */ }
+  const one = res.headers.get('set-cookie')
+  return one ? [one] : []
+}
+function makeQrDataUrl(text) {
+  const script = 'import qrcode,sys,io,base64\nimg=qrcode.make(sys.argv[1])\nbuf=io.BytesIO()\nimg.save(buf,"PNG")\nprint(base64.b64encode(buf.getvalue()).decode())'
+  try {
+    const r = spawnSync('python', ['-c', script, text], { encoding: 'utf8', timeout: 15000, windowsHide: true })
+    if (r.status === 0 && r.stdout && r.stdout.trim()) return 'data:image/png;base64,' + r.stdout.trim()
+  } catch { /* 忽略 */ }
+  return ''
+}
+async function makeCorrespondPath(timestamp) {
+  const { webcrypto } = await import('node:crypto')
+  const key = await webcrypto.subtle.importKey('jwk', BILI_REFRESH_JWK, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt'])
+  const data = new TextEncoder().encode('refresh_' + timestamp)
+  const encrypted = new Uint8Array(await webcrypto.subtle.encrypt({ name: 'RSA-OAEP' }, key, data))
+  return Array.from(encrypted).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+async function refreshBiliAuth(force = false) {
+  const auth = readBiliAuth()
+  if (!auth.cookie || !auth.refreshToken) return { ok: false, reason: 'no_refresh_token', message: '没有 refresh_token，请先扫码登录' }
+  const map = cookieMapOf(auth.cookie)
+  const csrf = map.get('bili_jct') || ''
+  if (!csrf) return { ok: false, reason: 'no_csrf', message: 'Cookie 缺少 bili_jct，请重新扫码登录' }
+  try {
+    const info = await biliFetchJson('https://passport.bilibili.com/x/passport-login/web/cookie/info?csrf=' + encodeURIComponent(csrf), { cookie: auth.cookie })
+    const code = Number(info.json && info.json.code)
+    if (code !== 0) return { ok: false, reason: 'cookie_info_failed', message: 'Cookie 失效：' + ((info.json && info.json.message) || code) }
+    const data = info.json.data || {}
+    if (!force && !data.refresh) return { ok: true, refreshed: false, message: 'Cookie 仍有效，无需续期' }
+    const path = await makeCorrespondPath(Number(data.timestamp) || Date.now())
+    const pageRes = await fetch('https://www.bilibili.com/correspond/1/' + path, {
+      headers: { 'User-Agent': BILI_UA, Referer: 'https://www.bilibili.com/', Cookie: auth.cookie },
+      signal: AbortSignal.timeout(15000),
+    })
+    const html = await pageRes.text()
+    const m = html.match(/<div id="1-name">([^<]+)<\/div>/)
+    if (!m) return { ok: false, reason: 'refresh_csrf_failed', message: '获取 refresh_csrf 失败，请重新扫码登录' }
+    const refreshCsrf = m[1].trim()
+    const oldToken = auth.refreshToken
+    const refreshRes = await fetch('https://passport.bilibili.com/x/passport-login/web/cookie/refresh', {
+      method: 'POST',
+      headers: {
+        'User-Agent': BILI_UA,
+        Referer: 'https://www.bilibili.com/',
+        Origin: 'https://www.bilibili.com',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Cookie: auth.cookie,
+      },
+      body: new URLSearchParams({ csrf, refresh_csrf: refreshCsrf, source: 'main_web', refresh_token: oldToken }),
+      signal: AbortSignal.timeout(15000),
+    })
+    const refreshJson = await refreshRes.json().catch(() => null)
+    if (!refreshJson || Number(refreshJson.code) !== 0) {
+      return { ok: false, reason: 'refresh_failed', message: '续期失败：' + ((refreshJson && refreshJson.message) || 'unknown') }
+    }
+    const merged = mergeSetCookie(auth.cookie, setCookiesOf(refreshRes))
+    const newToken = String((refreshJson.data && refreshJson.data.refresh_token) || oldToken)
+    const newCsrf = cookieMapOf(merged).get('bili_jct') || ''
+    try {
+      await fetch('https://passport.bilibili.com/x/passport-login/web/confirm/refresh', {
+        method: 'POST',
+        headers: {
+          'User-Agent': BILI_UA,
+          Referer: 'https://www.bilibili.com/',
+          Origin: 'https://www.bilibili.com',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: merged,
+        },
+        body: new URLSearchParams({ csrf: newCsrf, refresh_token: oldToken }),
+        signal: AbortSignal.timeout(15000),
+      })
+    } catch { /* 忽略 */ }
+    writeBiliAuth(merged, newToken)
+    broadcast({ type: 'bili-auth', set: true, source: 'file', refreshable: true })
+    return { ok: true, refreshed: true, message: 'Cookie 已自动续期' }
+  } catch (e) {
+    return { ok: false, reason: 'refresh_error', message: '续期异常：' + ((e && e.message) || e) }
+  }
+}
+async function pollBiliQr(key) {
+  try {
+    const r = await biliFetchJson('https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=' + encodeURIComponent(key))
+    const code = Number(r.json && r.json.code)
+    if (code !== 0) return { ok: false, status: 'error', message: (r.json && r.json.message) || '二维码轮询失败' }
+    const data = r.json.data || {}
+    const status = Number(data.code)
+    if (status === 86101) return { ok: true, status: 'waiting', message: '等待扫码' }
+    if (status === 86090) return { ok: true, status: 'scanned', message: '已扫码，请在手机上确认' }
+    if (status === 86038) return { ok: false, status: 'expired', message: '二维码已过期，请重新生成' }
+    if (status !== 0) return { ok: false, status: 'error', message: data.message || ('未知状态 ' + status) }
+    const existing = readBiliAuth().cookie
+    let cookie = mergeSetCookie(existing, setCookiesOf(r.res))
+    const map = cookieMapOf(cookie)
+    try {
+      const u = new URL(data.url || '')
+      for (const k of ['SESSDATA', 'bili_jct', 'DedeUserID', 'DedeUserID__ckMd5']) {
+        const v = u.searchParams.get(k)
+        if (v) map.set(k, v)
+      }
+      cookie = cookieStringOf(map)
+    } catch { /* 忽略 */ }
+    if (!map.get('SESSDATA')) return { ok: false, status: 'error', message: '登录成功但未取到 SESSDATA，请重试' }
+    if (!map.get('buvid3')) {
+      try {
+        const fp = await biliFetchJson('https://api.bilibili.com/x/frontend/finger/spi', { cookie })
+        const b3 = String((fp.json && fp.json.data && fp.json.data.b_3) || '')
+        const b4 = String((fp.json && fp.json.data && fp.json.data.b_4) || '')
+        if (b3) map.set('buvid3', b3)
+        if (b4) map.set('buvid4', b4)
+        if (b3 || b4) cookie = cookieStringOf(map)
+      } catch { /* 忽略 */ }
+    }
+    const nav = await biliFetchJson('https://api.bilibili.com/x/web-interface/nav', { cookie })
+    if (!nav.json || !nav.json.data || nav.json.data.isLogin !== true) {
+      return { ok: false, status: 'error', message: '登录态校验失败，请重试' }
+    }
+    const refreshToken = String(data.refresh_token || '')
+    writeBiliAuth(cookie, refreshToken)
+    broadcast({ type: 'bili-auth', set: true, source: 'file', refreshable: Boolean(refreshToken) })
+    return { ok: true, status: 'success', message: '登录成功', uname: nav.json.data.uname || '', refreshable: Boolean(refreshToken) }
+  } catch (e) {
+    return { ok: false, status: 'error', message: '二维码轮询异常：' + ((e && e.message) || e) }
+  }
 }
 
 function sendJson(res, code, obj) {
@@ -618,11 +799,8 @@ function extractiveSummary(opts) {
   const kwMatch = text.match(/^关键词：([^\n]+)/m)
   const keywords = kwMatch ? kwMatch[1].split(/[、,，]/).map((s) => s.trim()).filter(Boolean) : splitTopics(title).slice(0, 5)
   const desc = section(text, '视频简介')
-  const tags = section(text, '视频标签')
   const transcript = section(text, '字幕/讲解文本')
-  const danmaku = section(text, '弹幕')
-  const comments = section(text, '评论区热评')
-  const sentences = splitSentences(desc || transcript)
+  const sentences = splitSentences(transcript || desc)
   const intro = sentences[0] || ('本视频围绕「' + title + '」展开，属于' + subject + '方向的内容。')
   const points = []
   const topics = (keywords.length ? keywords : splitTopics(title)).slice(0, 5)
@@ -633,33 +811,25 @@ function extractiveSummary(opts) {
     points.push('- **' + t + '**\n  - ' + detail + '\n  - ' + detail2)
   }
   if (points.length === 0) points.push('- **' + title + '**\n  - 视频内容要点待补充')
-  const danmakuLines = danmaku.split('\n').map((s) => s.trim()).filter((s) => s.length >= 2).slice(0, 8)
-  const commentLines = comments.split('\n').map((s) => s.trim()).filter((s) => s.length >= 2).slice(0, 5)
-  const focus = []
-  if (danmakuLines.length) focus.push('- 弹幕关注：' + danmakuLines.slice(0, 3).join('；'))
-  if (commentLines.length) focus.push('- 评论讨论：' + commentLines.slice(0, 2).join('；'))
-  if (!focus.length) focus.push('- 暂未抓取到弹幕/评论，可在联网后重试')
-  const branch = topics.slice(0, 4).map((t) => '    ' + mermaidText(t)).join('\n')
-  const tagLine = tags ? '\n\n> 标签：' + tags : ''
+  const sections = []
+  for (let i = 0; i < points.length; i++) {
+    const m = points[i].match(/^- \*\*(.+?)\*\*\n  - (.+)$/m)
+    if (m) sections.push('### ' + m[1] + '\n- ' + m[2])
+  }
+  if (!sections.length) sections.push('### 内容要点\n- ' + (sentences[0] || '视频内容要点待补充'))
   return [
-    '## ' + title,
+    '# ' + title,
     '',
-    '> ' + intro + tagLine,
+    '## 一、内容概览',
+    '> ' + intro,
     '',
-    '### 核心知识点',
-    points.join('\n'),
+    '## 二、核心知识点',
+    sections.join('\n\n'),
     '',
-    '### 弹幕与评论讨论焦点',
-    focus.join('\n'),
+    '## 三、复习提示',
+    '- 离线抽取仅基于标题、简介和字幕整理；配置模型后可获得更完整的分章节笔记。',
     '',
-    '### 思维导图',
-    '\u0060\u0060\u0060mermaid',
-    'mindmap',
-    '  root((' + mermaidText(title) + '))',
-    branch,
-    '\u0060\u0060\u0060',
-    '',
-    '*（离线抽取模式：未配置 LLM，仅基于简介/标签/弹幕/评论做结构化整理）*',
+    '*（离线抽取模式：仅基于标题/简介/字幕整理）*',
   ].join('\n')
 }
 function buildExtractive(opts) {
@@ -810,6 +980,7 @@ async function buildState() {
     confirmBeforeGenerate: cfg.confirmBeforeGenerate,
     biliCookieSet: Boolean(bili.cookie),
     biliCookieSource: bili.source,
+    biliRefreshable: Boolean(bili.refreshToken),
     pending,
     ignoredCount: Object.keys(st.ignored || {}).length,
     outputDir: cfg.outputDir,
@@ -931,10 +1102,31 @@ async function handleApi(req, res, url) {
     req.on('close', () => { clearInterval(ka); runtime.clients.delete(res) })
     return
   }
+  if (p === '/api/bili/qr/poll' && req.method === 'GET') {
+    const key = String(url.searchParams.get('key') || '').trim()
+    if (!key) return sendJson(res, 400, { ok: false, message: '缺少 qrcode_key' })
+    const result = await pollBiliQr(key)
+    return sendJson(res, result.ok || result.status === 'expired' ? 200 : 400, result)
+  }
   if (req.method !== 'POST') return sendJson(res, 405, { ok: false, message: 'method not allowed' })
   let body = {}
   try { body = await readBody(req) } catch (e) { return sendJson(res, 400, { ok: false, message: (e && e.message) || 'bad body' }) }
 
+  if (p === '/api/bili/qr') {
+    try {
+      const r = await biliFetchJson('https://passport.bilibili.com/x/passport-login/web/qrcode/generate')
+      const key = String((r.json && r.json.data && r.json.data.qrcode_key) || '')
+      const qrUrl = String((r.json && r.json.data && r.json.data.url) || '')
+      if (!key || !qrUrl) return sendJson(res, 502, { ok: false, message: '生成二维码失败：' + ((r.json && r.json.message) || 'unknown') })
+      return sendJson(res, 200, { ok: true, key, url: qrUrl, image: makeQrDataUrl(qrUrl), expiresAt: Date.now() + 180000 })
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, message: '生成二维码异常：' + ((e && e.message) || e) })
+    }
+  }
+  if (p === '/api/bili/refresh') {
+    const result = await refreshBiliAuth(true)
+    return sendJson(res, result.ok ? 200 : 400, result)
+  }
   if (p === '/api/settings') {
     const before = runtime.config
     const next = normalizeConfig({ ...before, ...body, provider: { ...before.provider, ...(body.provider || {}) } })
@@ -1070,6 +1262,8 @@ function main() {
     if (!runtime.config.autoWatch) pauseEngine()
     resolveProvider(true).catch(() => {})
   }).catch(() => {})
+  setTimeout(() => { refreshBiliAuth(false).then((r) => { if (r && r.refreshed) logInfo('bili cookie auto refreshed') }).catch((e) => logError('bili refresh: ' + ((e && e.message) || e))) }, 5000)
+  setInterval(() => { refreshBiliAuth(false).then((r) => { if (r && r.refreshed) logInfo('bili cookie auto refreshed') }).catch((e) => logError('bili refresh: ' + ((e && e.message) || e))) }, 6 * 60 * 60 * 1000)
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
   process.on('uncaughtException', (e) => { logError('uncaught: ' + ((e && e.stack) || e)) })

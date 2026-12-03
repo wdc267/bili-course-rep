@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>B站课代表 · B站课程实时总结</title>
+<title>课程笔记 · B站课程实时总结</title>
 <link rel="icon" href="/favicon.ico">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -18,7 +18,7 @@
       </svg>
     </div>
     <div class="brand-text">
-      <h1>B站课代表</h1>
+      <h1>课程笔记</h1>
       <p>B 站课程实时总结</p>
     </div>
   </div>
@@ -42,7 +42,7 @@
 </header>
 
 <div id="offlineBanner" class="banner hidden">
-  <span id="offlineText">与本地服务断开，请双击桌面快捷方式「B站课代表」重新启动。</span>
+  <span id="offlineText">与本地服务断开，请双击桌面快捷方式「课程知识笔记」重新启动。</span>
   <button id="btnRetryConnect" class="btn small">重试连接</button>
 </div>
 
@@ -228,7 +228,12 @@
 
       <section class="setting-group">
         <h3>B站 字幕（AI 字幕）</h3>
-        <p class="muted small">B站字幕接口需要登录态。填写 SESSDATA 后优先读取人工中文字幕，其次读取「中文（自动生成）」AI 字幕；未登录时多数视频字幕为空。</p>
+        <p class="muted small">B站字幕接口需要登录态。扫码登录一次，应用会保存完整 Cookie + refresh_token，并在到期前自动续期；也支持手动粘贴 SESSDATA。</p>
+        <div class="row" style="margin:8px 0 10px;align-items:center">
+          <button id="btnBiliQr" class="btn primary small">扫码登录（推荐）</button>
+          <button id="btnBiliRefresh" class="btn small">立即续期</button>
+          <span id="biliQrHint" class="muted small">扫码一次，自动保存并定期续期</span>
+        </div>
         <label class="field">
           <span>登录 Cookie <b id="biliCookieState"></b></span>
           <div class="row">
@@ -245,7 +250,7 @@
           </div>
           <span id="biliHint" class="muted small"></span>
         </label>
-        <div class="hint-box">获取方法：用浏览器登录 B站 → F12 → Application/应用 → Cookies → https://www.bilibili.com → 复制 <code>SESSDATA</code> 的值。Cookie 仅用于读取你自己账号可见的字幕。</div>
+        <div class="hint-box">推荐扫码登录：点击上方按钮，用 B站 App 扫码确认；应用会保存完整 Cookie 与 refresh_token，之后到期自动续期，不用反复粘贴 SESSDATA。手动方式：浏览器登录 B站 → F12 → Application/应用 → Cookies → https://www.bilibili.com → 复制 <code>SESSDATA</code>。Cookie 仅保存在本机，用于读取你自己账号可见的字幕。</div>
       </section>
 
       <section class="setting-group">
@@ -276,10 +281,20 @@
   </div>
 </div>
 
+<div id="biliQrOverlay" class="overlay center hidden">
+  <div class="qr-card">
+    <div class="qr-head"><h3>B站扫码登录</h3><button id="btnCloseBiliQr" class="icon-btn" aria-label="关闭">×</button></div>
+    <img id="biliQrImage" class="qr-img hidden" alt="B站登录二维码">
+    <p id="biliQrStatus" class="muted">正在生成二维码…</p>
+    <a id="biliQrLink" class="small" href="#" target="_blank" rel="noopener">在浏览器打开登录页</a>
+    <p class="muted small">扫码确认后自动保存完整 Cookie + refresh_token；到期会自动续期，无需再粘贴 SESSDATA。</p>
+  </div>
+</div>
+
 <div id="quitOverlay" class="overlay hidden">
   <div class="bye">
     <h2>已退出监视</h2>
-    <p class="muted">B站课代表服务已关闭，可关闭此页面。下次双击桌面快捷方式重新启动。</p>
+    <p class="muted">课程笔记服务已关闭，可关闭此页面。下次双击桌面快捷方式重新启动。</p>
   </div>
 </div>
 

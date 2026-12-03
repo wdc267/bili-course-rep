@@ -386,7 +386,7 @@
     if (disconnected) {
       banner.classList.remove('hidden', 'amber')
       banner.classList.add('red')
-      if (text) text.textContent = '与本地服务断开：请双击桌面快捷方式「B站课代表」重新启动；本页会自动重连。'
+      if (text) text.textContent = '与本地服务断开：请双击桌面快捷方式「课程知识笔记」重新启动；本页会自动重连。'
       return
     }
     if (stale) {
@@ -535,9 +535,6 @@
     if (state.noteTitle && state.title && state.noteTitle !== state.title) meta.push('视频：' + state.title)
     if (state.meta) {
       if (state.meta.bvid) meta.push('B站 ' + state.meta.bvid)
-      if (state.meta.danmaku) meta.push('弹幕 ' + state.meta.danmaku + ' 条')
-      if (state.meta.comments) meta.push('评论 ' + state.meta.comments + ' 条')
-      if (state.meta.tags) meta.push('标签 ' + state.meta.tags + ' 个')
       if (state.meta.transcript) meta.push('字幕 ' + state.meta.transcript + ' 字' + (state.meta.subtitleSource ? '（' + state.meta.subtitleSource + '）' : '') + (state.meta.subtitleCoverage > 0 && state.meta.subtitleCoverage < 0.999 ? '覆盖 ' + Math.round(state.meta.subtitleCoverage * 100) + '%' : ''))
       if (state.meta.needLogin) meta.push('未登录B站')
     }
@@ -705,10 +702,10 @@
     $('pendingCount').textContent = items.length ? items.length + ' 条' : (identifying ? '识别中' : '')
     if (!items.length && !identifying) {
       list.innerHTML = ''
-      document.title = 'B站课代表 · B站课程实时总结'
+      document.title = '课程笔记 · B站课程实时总结'
       return
     }
-    document.title = (items.length ? '(' + items.length + ') ' : '') + 'B站课代表 · B站课程实时总结'
+    document.title = (items.length ? '(' + items.length + ') ' : '') + '课程笔记 · B站课程实时总结'
     var html = ''
     if (identifying) {
       html += '<div class="pending-row identifying-row">' +
@@ -722,11 +719,9 @@
       var meta = []
       if (p.bvid) meta.push('B站 ' + p.bvid)
       meta.push(p.transcriptChars ? ('字幕 ' + p.transcriptChars + ' 字（' + (p.subtitleSource || '字幕') + (p.subtitleCoverage && p.subtitleCoverage < 0.999 ? '，覆盖 ' + Math.round(p.subtitleCoverage * 100) + '%' : '') + '）') : '未获取字幕')
-      if (p.danmaku) meta.push('弹幕 ' + p.danmaku + ' 条')
-      if (p.comments) meta.push('评论 ' + p.comments + ' 条')
       if (p.score) meta.push('素材分 ' + p.score)
       var warn = ''
-      if (p.needLogin) warn = '未登录 B站 或 Cookie 失效：请在设置里填写 SESSDATA 后点“重新检测”'
+      if (p.needLogin) warn = '未登录 B站 或 Cookie 失效：请在设置里扫码登录（或填 SESSDATA）后点“重新检测”'
       else if (p.aiQueued) warn = '已请求 B站生成 AI 字幕/摘要，可稍后点“重新检测”'
       else if (p.subtitleCoverage > 0 && p.subtitleCoverage < 0.85) warn = '字幕只覆盖前 ' + Math.round(p.subtitleCoverage * 100) + '%，笔记会基于已有部分（点“重新检测”再抓一次）'
       else if (p.insufficient) warn = '可获取素材偏少，生成质量可能有限，确认后可继续生成'
@@ -976,7 +971,7 @@
   function setupFloatDoc(w) {
     var d = w.document
     d.documentElement.lang = 'zh-CN'
-    d.title = 'B站课代表 · 悬浮'
+    d.title = '课程笔记 · 悬浮'
     var meta = d.createElement('meta')
     meta.setAttribute('charset', 'utf-8')
     d.head.appendChild(meta)
@@ -1208,8 +1203,9 @@
     $('setBiliCookie').value = ''
     var biliSource = s.biliCookieSource || ''
     $('setBiliCookie').placeholder = biliSource === 'env' ? '已从环境变量 BILI_SESSDATA 读取' : (s.biliCookieSet ? '已保存 Cookie，留空不修改' : '粘贴 SESSDATA=... 或完整 Cookie')
-    $('biliCookieState').textContent = biliSource === 'env' ? '（环境变量）' : (s.biliCookieSet ? '（已保存）' : '（未配置）')
-    $('biliHint').textContent = s.biliCookieSet ? '已配置登录 Cookie' : '未配置 Cookie：B站 AI 字幕/字幕通常读不到'
+    $('biliCookieState').textContent = biliSource === 'env' ? '（环境变量）' : (s.biliCookieSet ? (s.biliRefreshable ? '（已登录，可自动续期）' : '（已保存，建议扫码启用续期）') : '（未配置）')
+    $('biliHint').textContent = s.biliCookieSet ? (s.biliRefreshable ? '已登录，Cookie 到期会自动续期' : '已配置 Cookie；建议扫码登录以启用自动续期') : '未配置 Cookie：B站 AI 字幕/字幕通常读不到'
+    if ($('biliQrHint')) $('biliQrHint').textContent = s.biliRefreshable ? '已登录，自动续期已启用' : '扫码一次，自动保存并定期续期'
     state.clearBiliCookie = false
     $('saveHint').textContent = ''
     state.clearKey = false
@@ -1262,6 +1258,62 @@
       toast(r.ok ? '字幕检测完成' : '字幕检测失败', r.ok ? 'ok' : 'warn')
     }).catch(function (e) { $('biliHint').textContent = e.message; toast(e.message, 'err') })
   }
+  var qrPollTimer = null
+  function closeBiliQr() {
+    if (qrPollTimer) { clearInterval(qrPollTimer); qrPollTimer = null }
+    var ov = $('biliQrOverlay')
+    if (ov) ov.classList.add('hidden')
+  }
+  function startBiliQr() {
+    closeBiliQr()
+    $('biliQrOverlay').classList.remove('hidden')
+    $('biliQrImage').classList.add('hidden')
+    $('biliQrImage').src = ''
+    $('biliQrLink').style.display = 'none'
+    $('biliQrStatus').textContent = '正在生成二维码…'
+    api('/api/bili/qr', { method: 'POST', body: '{}' }).then(function (r) {
+      if (!r.ok) throw new Error(r.message || '生成二维码失败')
+      if (r.image) {
+        $('biliQrImage').src = r.image
+        $('biliQrImage').classList.remove('hidden')
+      }
+      if (r.url) {
+        $('biliQrLink').href = r.url
+        $('biliQrLink').style.display = 'inline-block'
+      }
+      $('biliQrStatus').textContent = '请用 B站 App 扫描二维码'
+      qrPollTimer = setInterval(function () { pollBiliQr(r.key) }, 2000)
+    }).catch(function (e) {
+      $('biliQrStatus').textContent = e.message
+    })
+  }
+  function refreshBili() {
+    $('biliHint').textContent = '续期中…'
+    api('/api/bili/refresh', { method: 'POST', body: '{}' }).then(function (r) {
+      $('biliHint').textContent = (r.ok ? '✓ ' : '✗ ') + (r.message || '')
+      toast(r.ok ? (r.refreshed ? 'Cookie 已续期' : 'Cookie 仍有效') : (r.message || '续期失败'), r.ok ? 'ok' : 'warn')
+      refresh().catch(function () {})
+    }).catch(function (e) { $('biliHint').textContent = e.message; toast(e.message, 'err') })
+  }
+  function pollBiliQr(key) {
+    api('/api/bili/qr/poll?key=' + encodeURIComponent(key)).then(function (r) {
+      if (r.status === 'success') {
+        closeBiliQr()
+        toast('B站登录成功' + (r.uname ? '：' + r.uname : '') + '，Cookie 到期会自动续期', 'ok')
+        $('biliQrHint').textContent = '已登录，自动续期已启用'
+        refresh().catch(function () {})
+        return
+      }
+      if (r.status === 'scanned') $('biliQrStatus').textContent = '已扫码，请在手机上确认登录'
+      else if (r.status === 'expired') {
+        if (qrPollTimer) { clearInterval(qrPollTimer); qrPollTimer = null }
+        $('biliQrStatus').textContent = '二维码已过期，请关闭后重新生成'
+      } else if (r.status === 'waiting') $('biliQrStatus').textContent = '等待扫码…'
+      else if (r.message) $('biliQrStatus').textContent = r.message
+    }).catch(function (e) {
+      $('biliQrStatus').textContent = e.message
+    })
+  }
   function listModels() {
     api('/api/providers/models').then(function (r) {
       var el = $('modelList')
@@ -1289,6 +1341,10 @@
     $('btnSaveSettings').addEventListener('click', saveSettings)
     $('btnTestProvider').addEventListener('click', testProvider)
     $('btnTestBili').addEventListener('click', testBili)
+    $('btnBiliQr').addEventListener('click', startBiliQr)
+    $('btnBiliRefresh').addEventListener('click', refreshBili)
+    $('btnCloseBiliQr').addEventListener('click', closeBiliQr)
+    $('biliQrOverlay').addEventListener('click', function (e) { if (e.target === $('biliQrOverlay')) closeBiliQr() })
     $('btnListModels').addEventListener('click', listModels)
     $('btnClearKey').addEventListener('click', function () {
       state.clearKey = true
@@ -1361,7 +1417,7 @@
       }).catch(function (e) { toast(e.message, 'err') })
     })
     $('btnQuit').addEventListener('click', function () {
-      if (!confirm('确定退出 B站课代表应用？后台监视会停止。')) return
+      if (!confirm('确定退出课程笔记应用？后台监视会停止。')) return
       api('/api/shutdown', { method: 'POST', body: JSON.stringify({}) }).then(function () {
         $('quitOverlay').classList.remove('hidden')
         document.querySelector('main').classList.add('hidden')
