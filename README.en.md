@@ -12,6 +12,24 @@ Watching a course on Bilibili? This app detects the video from your foreground w
 
 ---
 
+## Browser side panel extension (v0.1)
+
+If you do not want the desktop app to watch the foreground window, use the **extension/** Edge/Chrome side panel instead: open a Bilibili video, click the extension icon, and generate manually.
+
+- Manual only: no polling, no foreground watching, no automatic generation;
+- Concise mode: AI summary condensed to about 500 CJK characters / 5 sections;
+- Custom mode: describe your requirements in one text box;
+- No subtitles: download audio in the Bilibili page and call your configured cloud ASR (SiliconFlow);
+- Notes can be Markdown or plain text, with one-click copy;
+- Raw transcript export: Markdown / TXT / Word.
+
+Install: open Edge/Chrome extensions, enable Developer mode, choose "Load unpacked", and select `extension/`.
+Or download the [packaged zip](extension/dist/bili-course-notes-0.1.0.zip).
+
+Log in to Bilibili in the browser and configure your own DeepSeek key in the extension; a SiliconFlow key is needed only when the video has no subtitles. See [extension README](extension/README.md) and [privacy policy](extension/PRIVACY.md).
+
+---
+
 ## Features
 
 - **Auto-detection**: polls the Windows foreground window title; a video is accepted after N consecutive stable polls. Background tabs, VMs and remote desktops are not seen.

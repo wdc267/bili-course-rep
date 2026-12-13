@@ -12,6 +12,24 @@
 
 ---
 
+## 浏览器侧边栏扩展（v0.1）
+
+如果不想让桌面端自动监视，可以直接用 **extension/** 下的 Edge/Chrome 侧边栏扩展：打开 B站视频，点扩展图标，手动生成笔记。
+
+- 完全手动：不轮询、不读前台窗口、不自动生成；
+- 精简版：AI 先总结，再压缩到约 500 字 / 5 章；
+- 按我的设定：直接写一段自然语言要求；
+- 无字幕时：在 B站页面内下载音频，调用你配置的云端 ASR（SiliconFlow）；
+- 笔记支持 Markdown / 纯文本，纯文本可直接复制；
+- 原文支持 Markdown / TXT / Word。
+
+安装：Edge/Chrome 扩展页 → 开发人员模式 → 加载解压缩的扩展 → 选择 `extension/`。
+也可以直接下载 [打包 zip](extension/dist/bili-course-notes-0.1.0.zip)。
+
+使用前需要在浏览器登录 B站，并在扩展设置里填写自己的 DeepSeek Key；无字幕视频还需要 SiliconFlow Key。详见 [扩展说明](extension/README.md) 与 [隐私政策](extension/PRIVACY.md)。
+
+---
+
 ## 功能
 
 - **自动识别**：轮询 Windows 前台窗口标题，连续 N 次稳定后判定为 B 站课程视频；不认后台标签页 / 虚拟机 / 远程桌面

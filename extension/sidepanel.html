@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B站课程笔记</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <div class="logo">课</div>
+      <div>
+        <h1>B站课程笔记</h1>
+      </div>
+    </div>
+    <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
+  </header>
+
+  <main>
+    <section class="card video-card">
+      <div class="card-head">
+        <span class="pill" id="loginPill">B站登录检测中</span>
+        <button id="btnRefresh" class="link-btn">刷新当前视频</button>
+      </div>
+      <h2 id="videoTitle">打开一个 B站视频</h2>
+      <div id="videoMeta" class="muted small">侧边栏只读取当前标签页。</div>
+      <div id="pageRow" class="row hidden">
+        <label class="muted small" for="pageSelect">分P</label>
+        <select id="pageSelect" class="input"></select>
+      </div>
+      <div id="subtitleInfo" class="subtitle-info hidden"></div>
+    </section>
+
+    <section class="card">
+      <div class="mode-tabs">
+        <button class="mode-tab active" data-mode="concise">精简版</button>
+        <button class="mode-tab" data-mode="custom">按我的设定</button>
+      </div>
+      <p class="muted small mode-desc" id="modeDesc">AI 先总结，再压缩成约 500 字 / 5 章，只留结论。</p>
+      <div class="format-row">
+        <span class="muted small">输出格式</span>
+        <select id="formatSelect" class="input compact">
+          <option value="markdown">Markdown</option>
+          <option value="text">纯文本（不带 Markdown）</option>
+        </select>
+      </div>
+
+      <div id="customPanel" class="custom-panel hidden">
+        <label>生成要求
+          <textarea id="requirement" class="input" rows="4" placeholder="例如：生成 500 字左右，按 5 章整理，重点保留命令和排错步骤，面向复习。"></textarea>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="btnGenerate" class="btn primary">生成笔记</button>
+        <button id="btnOriginal" class="btn">导出原文</button>
+      </div>
+      <div id="status" class="status muted small">等待选择视频</div>
+    </section>
+
+    <section id="noteCard" class="card note-card hidden">
+      <div class="card-head">
+        <h3 id="noteTitle">笔记</h3>
+        <span id="noteBadge" class="pill ok hidden">已生成</span>
+      </div>
+      <article id="noteBody" class="markdown"></article>
+      <div class="export-row">
+        <button id="btnExportMd" class="btn small">导出 Markdown</button>
+        <button id="btnExportDocx" class="btn small">导出 Word</button>
+        <button id="btnCopy" class="btn small">复制</button>
+      </div>
+    </section>
+
+    <section id="originalCard" class="card note-card hidden">
+      <div class="card-head">
+        <h3>原文</h3>
+        <span id="originalBadge" class="pill ok hidden">已就绪</span>
+      </div>
+      <p id="originalMeta" class="muted small"></p>
+      <div class="export-row">
+        <button id="btnOriginalMd" class="btn small">原文 Markdown</button>
+        <button id="btnOriginalDocx" class="btn small">原文 Word</button>
+        <button id="btnOriginalTxt" class="btn small">原文 TXT</button>
+      </div>
+    </section>
+
+    <p class="privacy">只读取当前 B站 视频的标题、简介、字幕；没有字幕时才上传音频做云端识别。</p>
+  </main>
+
+  <dialog id="settingsDialog" class="settings-dialog">
+    <form method="dialog" class="settings-form">
+      <div class="card-head">
+        <h3>设置</h3>
+        <button class="icon-btn" value="cancel" aria-label="关闭">×</button>
+      </div>
+      <p class="muted small">Key 只保存在本机 chrome.storage.local，不会上传到本扩展的服务器。</p>
+      <fieldset>
+        <legend>大模型（笔记）</legend>
+        <label>API Key<input id="llmKey" class="input" type="password" placeholder="sk-..."></label>
+        <label>Base URL<input id="llmBase" class="input" value="https://api.deepseek.com/v1"></label>
+        <label>模型<input id="llmModel" class="input" value="deepseek-chat"></label>
+      </fieldset>
+      <fieldset>
+        <legend>云端语音识别（无字幕时）</legend>
+        <label>API Key<input id="asrKey" class="input" type="password" placeholder="SiliconFlow Key"></label>
+        <label>Base URL<input id="asrBase" class="input" value="https://api.siliconflow.cn/v1"></label>
+        <label>模型<input id="asrModel" class="input" value="FunAudioLLM/SenseVoiceSmall"></label>
+        <p class="muted small">默认走 SiliconFlow SenseVoice；音频仅在点“生成笔记/导出原文”且无字幕时上传。</p>
+      </fieldset>
+      <div class="actions">
+        <button id="btnSaveSettings" class="btn primary" value="default">保存</button>
+        <button class="btn" value="cancel">取消</button>
+      </div>
+      <p id="settingsHint" class="muted small"></p>
+    </form>
+  </dialog>
+
+  <script src="vendor/spark-md5.min.js"></script>
+  <script src="vendor/docx.iife.js"></script>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

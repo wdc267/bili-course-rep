@@ -16,3 +16,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 浏览器扩展开发依赖/测试配置
+extension/node_modules/
+extension/.edge-*/
