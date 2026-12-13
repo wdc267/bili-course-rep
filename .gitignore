@@ -1,8 +1,11 @@
-# 运行数据（含你的笔记、Cookie、日志、API Key，不要提交）
+# 运行数据（含笔记、Cookie、日志、API Key，不提交）
 课程知识地图/
 app/config.json
 app/logs/
 app/server.pid
+legacy/desktop/app/config.json
+legacy/desktop/app/logs/
+legacy/desktop/app/server.pid
 .cache/
 .backup*/
 _archive/
