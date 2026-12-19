@@ -14,6 +14,7 @@ Open a Bilibili video, click the extension icon, and generate a course note manu
 - **Title, description and subtitles only**: never reads danmaku, comments or tags;
 - **Cloud ASR when no subtitles**: downloads audio in the Bilibili page, decodes to 16k WAV, calls your SiliconFlow;
 - **Markdown or plain text**, with one-click copy; export Markdown / Word;
+- **Course Q&A**: ask questions about the current video subtitles; answers include timestamps and say so when the subtitles do not cover it;
 - **Raw transcript export**: Markdown / TXT / Word.
 
 ## Install
@@ -22,7 +23,7 @@ Open a Bilibili video, click the extension icon, and generate a course note manu
 2. Choose "Load unpacked" and select `extension/`;
 3. Open a Bilibili video and click the "B站课程笔记" icon.
 
-You can also download the [packaged zip](extension/dist/bili-course-notes-0.1.0.zip).
+You can also download the [packaged zip](extension/dist/bili-course-notes-0.2.0.zip).
 
 ## Configuration
 

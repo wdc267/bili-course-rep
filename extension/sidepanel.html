@@ -85,6 +85,21 @@
       </div>
     </section>
 
+    <section id="qaCard" class="card qa-card">
+      <div class="card-head">
+        <h3>课程问答</h3>
+        <button id="btnClearQa" class="link-btn">清空</button>
+      </div>
+      <div id="qaList" class="qa-list"><p class="muted small qa-empty">基于当前视频字幕提问，找不到会明确说。</p></div>
+      <label class="qa-field">问题
+        <textarea id="questionInput" class="input" rows="2" placeholder="例如：这个视频讲了哪几个方法？"></textarea>
+      </label>
+      <div class="actions">
+        <button id="btnAsk" class="btn primary">提问</button>
+      </div>
+      <p class="muted small">回答只依据当前视频字幕；不会读取弹幕/评论。</p>
+    </section>
+
     <p class="privacy">只读取当前 B站 视频的标题、简介、字幕；没有字幕时才上传音频做云端识别。</p>
   </main>
 

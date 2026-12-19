@@ -68,3 +68,13 @@ legend{font-size:11px;color:var(--muted);padding:0 4px}
 .format-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .format-row .input.compact { width: auto; flex: 1; padding: 6px 8px; }
 .markdown.plain-note { white-space: pre-wrap; font-family: inherit; }
+
+/* 课程问答 */
+.qa-card { margin-top: 0; }
+.qa-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.qa-empty { margin: 0; }
+.qa-item { border-top: 1px solid var(--line); padding-top: 8px; }
+.qa-q { font-size: 12px; font-weight: 600; white-space: pre-wrap; }
+.qa-a { font-size: 12.5px; line-height: 1.65; margin-top: 4px; }
+.qa-a p { margin: 4px 0; }
+.qa-field { margin-top: 8px; }

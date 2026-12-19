@@ -1,6 +1,6 @@
 import { parseBvid, loadVideo, getAudio, decodeToPcm, chunkPcm, setPageJsonFetcher } from './bili.js';
 import { transcribeChunks } from './asr.js';
-import { generateNote, DEFAULT_LLM_BASE, DEFAULT_LLM_MODEL } from './llm.js';
+import { generateNote, answerQuestion, DEFAULT_LLM_BASE, DEFAULT_LLM_MODEL } from './llm.js';
 import { downloadBlob, downloadText, safeName, noteDocx, plainNoteDocx, markdownToPlain, transcriptMarkdown, transcriptDocx } from './export.js';
 import { marked } from './vendor/marked.mjs';
 import DOMPurify from './vendor/purify.mjs';
@@ -25,6 +25,7 @@ const state = {
   busy: false,
   mode: 'concise',
   format: 'markdown',
+  qa: [],
 };
 
 function setStatus(text, kind = 'muted') {
@@ -35,7 +36,7 @@ function setStatus(text, kind = 'muted') {
 
 function setBusy(v) {
   state.busy = v;
-  for (const id of ['btnGenerate', 'btnOriginal', 'btnRefresh', 'btnExportMd', 'btnExportDocx', 'btnOriginalMd', 'btnOriginalDocx', 'btnOriginalTxt']) {
+  for (const id of ['btnGenerate', 'btnOriginal', 'btnRefresh', 'btnExportMd', 'btnExportDocx', 'btnOriginalMd', 'btnOriginalDocx', 'btnOriginalTxt', 'btnAsk', 'btnClearQa']) {
     const b = $(id);
     if (b) b.disabled = v;
   }
@@ -138,6 +139,8 @@ async function refresh() {
       state.tabUrl = '';
       state.transcript = null;
       state.note = null;
+      state.qa = [];
+      renderQA();
       renderVideo(null);
       setStatus('请打开 B站视频页（/video/BV...）', 'bad');
       return;
@@ -150,6 +153,8 @@ async function refresh() {
     state.video = video;
     state.transcript = video.subtitles && video.subtitles.text ? { text: video.subtitles.text, cues: video.subtitles.cues || [], source: video.subtitles.source || 'B站字幕' } : null;
     state.note = null;
+    state.qa = [];
+    renderQA();
     renderVideo(video);
     hideNote();
     hideOriginal();
@@ -170,6 +175,8 @@ async function reloadPage(page) {
     state.tabUrl = u.toString();
     state.transcript = video.subtitles && video.subtitles.text ? { text: video.subtitles.text, cues: video.subtitles.cues || [], source: video.subtitles.source || 'B站字幕' } : null;
     state.note = null;
+    state.qa = [];
+    renderQA();
     renderVideo(video);
     hideNote();
     hideOriginal();
@@ -316,6 +323,74 @@ async function copyNote() {
   setStatus(state.format === 'text' ? '已复制纯文本' : '已复制 Markdown', 'ok');
 }
 
+function renderQA() {
+  const list = $('qaList');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!state.qa.length) {
+    const p = document.createElement('p');
+    p.className = 'muted small qa-empty';
+    p.textContent = '基于当前视频字幕提问，找不到会明确说。';
+    list.appendChild(p);
+    return;
+  }
+  state.qa.forEach((item, idx) => {
+    const box = document.createElement('div');
+    box.className = 'qa-item';
+    const q = document.createElement('div');
+    q.className = 'qa-q';
+    q.textContent = '问：' + item.q;
+    const a = document.createElement('div');
+    a.className = 'qa-a markdown';
+    a.innerHTML = DOMPurify.sanitize(marked.parse(String(item.a || '')));
+    const copy = document.createElement('button');
+    copy.className = 'link-btn';
+    copy.textContent = '复制回答';
+    copy.addEventListener('click', () => copyAnswer(item.a));
+    box.appendChild(q);
+    box.appendChild(a);
+    box.appendChild(copy);
+    list.appendChild(box);
+  });
+}
+
+async function copyAnswer(text) {
+  await navigator.clipboard.writeText(String(text || ''));
+  setStatus('已复制回答', 'ok');
+}
+
+async function askQuestion() {
+  if (state.busy) return;
+  if (!state.video) { setStatus('请先刷新/打开 B站视频', 'bad'); return; }
+  const q = $('questionInput').value.trim();
+  if (!q) { setStatus('请输入问题', 'bad'); return; }
+  if (!state.settings.llmKey) { openSettings(); setStatus('先在设置里填写大模型 API Key', 'bad'); return; }
+  setBusy(true);
+  try {
+    const t = await ensureTranscript((msg) => setStatus(msg));
+    setStatus('回答中…');
+    const a = await answerQuestion(state.video, t, q, state.settings, state.qa, (p) => {
+      if (p.stage === 'qa-map') setStatus('检索字幕 ' + p.index + '/' + p.total + '…');
+      else setStatus('回答中…');
+    });
+    state.qa.push({ q, a });
+    $('questionInput').value = '';
+    renderQA();
+    setStatus('已回答', 'ok');
+  } catch (e) {
+    setStatus(e.message || String(e), 'bad');
+  } finally {
+    setBusy(false);
+  }
+}
+
+function clearQA() {
+  state.qa = [];
+  renderQA();
+  $('questionInput').value = '';
+  setStatus('已清空问答');
+}
+
 function openSettings() {
   $('llmKey').value = state.settings.llmKey || '';
   $('llmBase').value = state.settings.llmBase || DEFAULT_LLM_BASE;
@@ -356,6 +431,9 @@ function bind() {
   $('btnExportMd').addEventListener('click', exportNoteMd);
   $('btnExportDocx').addEventListener('click', exportNoteDocx);
   $('btnCopy').addEventListener('click', copyNote);
+  $('btnAsk').addEventListener('click', askQuestion);
+  $('btnClearQa').addEventListener('click', clearQA);
+  $('questionInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askQuestion(); } });
   $('btnOriginalMd').addEventListener('click', () => exportOriginal('md'));
   $('btnOriginalDocx').addEventListener('click', () => exportOriginal('docx'));
   $('btnOriginalTxt').addEventListener('click', () => exportOriginal('txt'));

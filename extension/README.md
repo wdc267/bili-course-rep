@@ -10,6 +10,7 @@
   - 按我的设定：直接写一段自然语言要求（字数、章节、重点、受众都可以）。
 - **只使用标题、简介、字幕**：不请求、不使用弹幕、评论、标签。
 - **无字幕时云端 ASR**：下载 B站 音频 → 浏览器内解码为 16k 单声道 WAV → 分片上传到 SiliconFlow（或 OpenAI 兼容）转写，再生成笔记。
+- **课程问答**：基于当前视频字幕提问，回答会标时间点；字幕没提到的会明确说没有；
 - **原文导出**：完整字幕/ASR 文字稿，支持 Markdown、TXT、Word（字幕带时间戳）。
 - **笔记导出**：Markdown、Word；可切换「纯文本（不带 Markdown）」，直接复制到聊天/文档。
 - **B站登录**：直接使用浏览器里已登录的 B站 Cookie；播放/字幕接口需要登录态。
@@ -63,6 +64,6 @@
 
 ## 打包
 
-    powershell -NoProfile -Command "Compress-Archive -Path manifest.json,background.js,sidepanel.html,sidepanel.css,sidepanel.js,bili.js,llm.js,asr.js,export.js,vendor,icons,README.md -DestinationPath dist\bili-course-notes-0.1.0.zip -Force"
+    powershell -NoProfile -Command "Compress-Archive -Path manifest.json,background.js,sidepanel.html,sidepanel.css,sidepanel.js,bili.js,llm.js,asr.js,export.js,vendor,icons,README.md -DestinationPath dist\bili-course-notes-0.2.0.zip -Force"
 
-本仓库中的 manifest.json 不含开发 key；dist 内的 zip 同样不含 key。开发时的固定 ID key 只保留在本地，不提交。
+市场版请确认 manifest.json 不含本地开发 key（当前 key 用于固定开发 ID）。

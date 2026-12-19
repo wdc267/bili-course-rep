@@ -14,6 +14,7 @@
 - **只使用标题、简介、字幕**：不读取弹幕、评论、标签；
 - **无字幕时云端 ASR**：在 B站页面内下载音频，解码为 16k WAV，调用你配置的 SiliconFlow；
 - **笔记格式**：Markdown / 纯文本（可直接复制），可导出 Markdown / Word；
+- **课程问答**：基于当前视频字幕提问，回答会标时间点；字幕没提到的会明确说没有；
 - **原文导出**：完整字幕/ASR 文字稿，Markdown / TXT / Word。
 
 ## 安装
@@ -22,7 +23,7 @@
 2. 「加载解压缩的扩展」→ 选择本仓库的 `extension/`；
 3. 打开 B站 视频，点工具栏的「B站课程笔记」图标。
 
-也可以下载 [打包 zip](extension/dist/bili-course-notes-0.1.0.zip) 解压后加载。
+也可以下载 [打包 zip](extension/dist/bili-course-notes-0.2.0.zip) 解压后加载。
 
 ## 配置
 
